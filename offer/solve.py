@@ -119,7 +119,7 @@ def augmented_rows(args,frames,tables,cache):
     return extra
 
 def export_trees(args,frames,tables,cache):
-    """В основной версии повторяем оригиналы из той же выборки, что прошла фильтры Qwen."""
+    """Экспорт прогнозов с повторами исходных чатов, перефразировками или выбором модели по категории."""
     import augmented_trees
     if args.mode=="trees-copy" and not args.generate:
         path=Path(__file__).with_name('training_selection.json')
