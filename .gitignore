@@ -23,3 +23,8 @@ outputs/
 *.key
 *.pem
 .env
+*.jsonl
+qwen4/
+**/tokenizer.json
+**/vocab.txt
+**/merges.txt
