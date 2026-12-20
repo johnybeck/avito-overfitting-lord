@@ -50,6 +50,17 @@ def cpu(frames,tables,cache):
 def ensemble(tree,base):
     return {k:.50*tree[k].mean(0)+.50*base[k][-2:].mean(0) for k in tree}
 
+def hybrid(tables,copied,rewritten,base):
+    """По одному правилу для категории, без поправок для отдельных диалогов."""
+    combined={}
+    for k,t in tables.items():
+        realty=t.category.eq("Realty").to_numpy()
+        services=t.category.eq("Services").to_numpy()
+        tree=np.where(realty,rewritten[k].mean(0),copied[k].mean(0))
+        weight=np.where(services,.60,.50)
+        combined[k]=weight*tree+(1-weight)*base[k][-2:].mean(0)
+    return combined,dict(CUTS,Services=.40)
+
 def choose(frame,table,scores,cuts):
     return C.apply_thresholds(frame,table,C.enforce_rules(table,scores),cuts)
 
@@ -126,7 +137,13 @@ def export_trees(args,frames,tables,cache):
     features={k:text_trees.make_features(frames[k],tables[k]) for k in frames}
     trees=augmented_trees.augmented_cv(frames,tables,features,extra)
     base=neural.cv(frames,tables,cache,large=True,epochs=3)
-    pred=evaluate(frames,tables,ensemble(trees,base),CUTS,args.mode)
+    if args.mode=="hybrid":
+        copies=augmentation.duplicates(frames['train'],extra)
+        copied=augmented_trees.augmented_cv(frames,tables,features,copies)
+        scores,cuts=hybrid(tables,copied,trees,base)
+    else:
+        scores,cuts=ensemble(trees,base),CUTS
+    pred=evaluate(frames,tables,scores,cuts,args.mode)
     C.export_answer(frames['test'],pred['test'],args.output)
 
 def run_experiment(args,frames,tables,cache):
@@ -159,7 +176,7 @@ def main():
     parser.add_argument("--data",type=Path,required=True,help="Исходный архив с train.csv, val.csv и test.csv")
     parser.add_argument("--output",type=Path,default=Path("answer.csv"))
     parser.add_argument("--cache",type=Path,default=Path(".cache_price"))
-    parser.add_argument("--mode",choices=["benchmark","contextual","trees-copy","trees-qwen",
+    parser.add_argument("--mode",choices=["benchmark","contextual","trees-copy","trees-qwen","hybrid",
                                          "compare-tiny","compare-base","compare-trees"],default="benchmark")
     parser.add_argument("--base-weights",type=Path,default=Path("rubert_base"))
     parser.add_argument("--tiny-weights",type=Path,default=Path("rubert_tiny2"))
@@ -179,7 +196,7 @@ def main():
     cache.mkdir(parents=True,exist_ok=True)
     print("SHA-256 архива",sha256(args.data.read_bytes()).hexdigest(),flush=True)
     frames,tables=build(args.data)
-    if args.mode in ("trees-copy","trees-qwen"):
+    if args.mode in ("trees-copy","trees-qwen","hybrid"):
         return export_trees(args,frames,tables,cache)
     if args.mode.startswith("compare"):
         run_experiment(args,frames,tables,cache)

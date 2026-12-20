@@ -15,7 +15,7 @@ import augmentation as A
 import core as C
 import paraphrases as P
 from money import money_candidates, extract
-from solve import ensemble, choose, CUTS
+from solve import ensemble, choose, hybrid, CUTS
 
 def sample(text, price="12 500", category="Realty", side=False):
     return SimpleNamespace(messages=[dict(text=text,side=side)],target=price,vertical=category)
@@ -26,6 +26,16 @@ def req(text="Я предлагаю вам 12 500",price="12 500"):
     return task
 
 class MoneyTests(unittest.TestCase):
+    def test_category_mix(self):
+        tables={"val":pd.DataFrame({"category":C.verticals})}
+        base={"val":np.array([[.9]*4,[.2]*4,[.4]*4])}
+        copied={"val":np.array([[.5]*4,[.9]*4])}
+        rewritten={"val":np.array([[.2]*4,[.2]*4])}
+        scores,cuts=hybrid(tables,copied,rewritten,base)
+        np.testing.assert_allclose(scores["val"],[.50,.50,.25,.54])
+        self.assertEqual(cuts["Services"],.40)
+        self.assertEqual(CUTS["Services"],.30)
+
     def test_exact_slice(self):
         for text,price in [("Готов дать 1 200 000 рублей", "1 200 000 рублей"),
                            ("Внесу 12 500", "12 500"),("Тогда 15к?", "15к")]:
