@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 import augmented_trees
+import semantic
 
 import augmentation as A
 import core as C
@@ -48,6 +49,26 @@ class MoneyTests(unittest.TestCase):
     def test_average_epochs(self):
         a=ensemble({"val":np.array([[.2],[.4],[.6]])},{"val":np.array([[0],[.7],[.9]])})
         np.testing.assert_allclose(a["val"],[.6])
+
+class SemanticTests(unittest.TestCase):
+    def test_mask_and_prompt(self):
+        examples=[vars(sample("Могу за 12500",category=v)) for v in C.verticals]
+        frame=pd.DataFrame(examples)
+        table=C.candidate_table(frame,extract)
+        self.assertEqual(semantic.selected(table).tolist(),[False,False,True,True])
+        r=list(table.itertuples(index=False))[-1]
+        prompt=semantic.context(frame.messages.iat[-1],r)
+        self.assertIn("[[12500]]",prompt)
+        self.assertIn("Покупатель",prompt)
+        self.assertNotIn("12 500",prompt)
+
+    def test_no_change_outside_mask(self):
+        original={"val":np.array([.2,.3,.4,.5])}
+        records={"val":{"rows":np.array([2,3])}}
+        scores={"val":np.array([.6,.7])}
+        mixed=semantic.combine(original,records,scores,.45)
+        np.testing.assert_allclose(mixed["val"],[.2,.3,.49,.59])
+        np.testing.assert_allclose(original["val"],[.2,.3,.4,.5])
 
 class AugmentationTests(unittest.TestCase):
     def test_change_only_buyers_phrase(self):

@@ -131,7 +131,7 @@ def main():
     parser.add_argument("--data",type=Path,required=True,help="Исходный архив с train.csv, val.csv и test.csv")
     parser.add_argument("--output",type=Path,default=Path("answer.csv"))
     parser.add_argument("--cache",type=Path,default=Path(".cache_price"))
-    parser.add_argument("--mode",choices=["benchmark","compare-tiny","compare-base","compare-trees"],default="benchmark")
+    parser.add_argument("--mode",choices=["benchmark","contextual","compare-tiny","compare-base","compare-trees"],default="benchmark")
     parser.add_argument("--base-weights",type=Path,default=Path("rubert_base"))
     parser.add_argument("--tiny-weights",type=Path,default=Path("rubert_tiny2"))
     parser.add_argument("--qwen",type=Path,default=Path("qwen4"))
@@ -155,7 +155,14 @@ def main():
         return
     trees=cpu(frames,tables,cache)
     scores=neural.cv(frames,tables,cache,large=True,epochs=3)
-    pred=evaluate(frames,tables,ensemble(trees,scores),CUTS,"LightGBM + RuBERT-base")
+    original=ensemble(trees,scores)
+    pred=evaluate(frames,tables,original,CUTS,"LightGBM + RuBERT-base")
+    if args.mode=="contextual":
+        from semantic import evaluate_model
+        scores=evaluate_model(frames,tables,original,cache,args.qwen)
+        current=evaluate(frames,tables,scores,CUTS,"Ансамбль с признаками Qwen")
+        compared(frames,pred,current)
+        pred=current
     C.export_answer(frames["test"],pred["test"],args.output)
 
 if __name__=="__main__":
