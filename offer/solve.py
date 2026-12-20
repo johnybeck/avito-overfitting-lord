@@ -72,6 +72,25 @@ def compared(frames,original,extra):
                 round(float(C.evaluate(frames[k].loc[split==i],b[split==i]).iloc[-1]-
                             C.evaluate(frames[k].loc[split==i],a[split==i]).iloc[-1]),5) for i in range(4)])
 
+def compare_trees(frames,tables,cache,extra):
+    import augmented_trees
+    base=neural.cv(frames,tables,cache,large=True,epochs=3)
+    trees=cpu(frames,tables,cache)
+    features={k:text_trees.make_features(frames[k],tables[k]) for k in frames}
+    reference={}
+    models={'исходный':None,'перефразирование':extra,
+            'повторение':augmentation.duplicates(frames['train'],extra)}
+    for method,rows in models.items():
+        variant=trees if rows is None else augmented_trees.augmented_cv(frames,tables,features,rows)
+        options={'LightGBM':{k:x.mean(0) for k,x in variant.items()},
+                 'LightGBM + RuBERT-base':ensemble(variant,base)}
+        for label,scores in options.items():
+            pred=evaluate(frames,tables,scores,CUTS,label+' / '+method)
+            if rows is None:
+                reference[label]=pred
+            else:
+                compared(frames,reference[label],pred)
+
 def run_experiment(args,frames,tables,cache):
     path=cache/'qwen_verified.jsonl'
     if args.generate:
@@ -84,6 +103,8 @@ def run_experiment(args,frames,tables,cache):
         torch.cuda.empty_cache()
     extra,stats=augmentation.confirmed_rows(frames,tables,path)
     print(json.dumps(stats,ensure_ascii=False,indent=2))
+    if args.mode=="compare-trees":
+        return compare_trees(frames,tables,cache,extra)
     large=args.mode=="compare-base"
     models={"исходный":None,"перефразирование":extra}
     if not large:
@@ -110,7 +131,7 @@ def main():
     parser.add_argument("--data",type=Path,required=True,help="Исходный архив с train.csv, val.csv и test.csv")
     parser.add_argument("--output",type=Path,default=Path("answer.csv"))
     parser.add_argument("--cache",type=Path,default=Path(".cache_price"))
-    parser.add_argument("--mode",choices=["benchmark","compare-tiny","compare-base"],default="benchmark")
+    parser.add_argument("--mode",choices=["benchmark","compare-tiny","compare-base","compare-trees"],default="benchmark")
     parser.add_argument("--base-weights",type=Path,default=Path("rubert_base"))
     parser.add_argument("--tiny-weights",type=Path,default=Path("rubert_tiny2"))
     parser.add_argument("--qwen",type=Path,default=Path("qwen4"))

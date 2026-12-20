@@ -4,8 +4,11 @@ from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 import numpy as np
 import pandas as pd
+from scipy import sparse
+import augmented_trees
 
 import augmentation as A
 import core as C
@@ -81,6 +84,22 @@ class AugmentationTests(unittest.TestCase):
     def test_held_out_rejection(self):
         with self.assertRaises(ValueError):
             P.training_rows(None,[req()],{0},{})
+
+    def test_inner_folds_keep_synthetic_and_source_together(self):
+        # 0 — внешний фолд, -1 — val или test. Последние две строки имитируют синтетику.
+        groups=np.array([0,1,1,2,3,-1,-1,1,2])
+        values=sparse.csr_matrix(np.arange(len(groups))[:,None])
+        labels=(np.arange(len(groups))%2).astype(int)
+        def verify(train,y,inputs):
+            train_ids=train.toarray().ravel()
+            hold_ids=inputs.toarray().ravel()
+            self.assertTrue(set(groups[train_ids]).isdisjoint({-1,0}))
+            self.assertTrue(set(groups[train_ids]).isdisjoint(groups[hold_ids]))
+            self.assertTrue(np.array_equal(labels[train_ids],y))
+            return hold_ids.astype(float)
+        with patch("text_trees.char_scores",side_effect=verify):
+            z=augmented_trees.text_scores(values,"local",groups,labels,0)
+        np.testing.assert_array_equal(z,np.arange(len(groups)))
 
     def test_duplicate_normalization(self):
         left=sample(" Возьму  всЁ ")
