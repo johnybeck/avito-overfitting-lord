@@ -91,18 +91,46 @@ def compare_trees(frames,tables,cache,extra):
             else:
                 compared(frames,reference[label],pred)
 
-def run_experiment(args,frames,tables,cache):
+def augmented_rows(args,frames,tables,cache):
     path=cache/'qwen_verified.jsonl'
-    if args.generate:
+    if args.generate or not path.is_file():
         import qwen_local
+        import torch, gc
         raw=cache/'qwen_pairs.jsonl'
         qwen_local.generate_training(frames['train'],args.qwen,raw,limit=360,batch_size=18)
+        gc.collect()
+        torch.cuda.empty_cache()
         qwen_local.verify_targets(frames['train'],args.qwen,raw,path)
-        import torch, gc
         gc.collect()
         torch.cuda.empty_cache()
     extra,stats=augmentation.confirmed_rows(frames,tables,path)
     print(json.dumps(stats,ensure_ascii=False,indent=2))
+    return extra
+
+def export_trees(args,frames,tables,cache):
+    """В основной версии повторяем оригиналы из той же выборки, что прошла фильтры Qwen."""
+    import augmented_trees
+    if args.mode=="trees-copy" and not args.generate:
+        path=Path(__file__).with_name('training_selection.json')
+        extra=augmentation.selected_originals(frames,tables,json.loads(path.read_text(encoding="utf-8")))
+    else:
+        extra=augmented_rows(args,frames,tables,cache)
+        if args.mode=="trees-copy":
+            extra=augmentation.duplicates(frames['train'],extra)
+            records=augmentation.read_lines(cache/'qwen_verified.jsonl')
+            summary=augmentation.selection_summary(records)
+            replay=augmentation.selected_originals(frames,tables,summary)
+            if all(replay[k].equals(extra[k]) for k in extra):
+                (cache/'training_selection.json').write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
+    print("Повторов или перефразировок по частям", [len(extra[k]) for k in range(4)],flush=True)
+    features={k:text_trees.make_features(frames[k],tables[k]) for k in frames}
+    trees=augmented_trees.augmented_cv(frames,tables,features,extra)
+    base=neural.cv(frames,tables,cache,large=True,epochs=3)
+    pred=evaluate(frames,tables,ensemble(trees,base),CUTS,args.mode)
+    C.export_answer(frames['test'],pred['test'],args.output)
+
+def run_experiment(args,frames,tables,cache):
+    extra=augmented_rows(args,frames,tables,cache)
     if args.mode=="compare-trees":
         return compare_trees(frames,tables,cache,extra)
     large=args.mode=="compare-base"
@@ -131,7 +159,8 @@ def main():
     parser.add_argument("--data",type=Path,required=True,help="Исходный архив с train.csv, val.csv и test.csv")
     parser.add_argument("--output",type=Path,default=Path("answer.csv"))
     parser.add_argument("--cache",type=Path,default=Path(".cache_price"))
-    parser.add_argument("--mode",choices=["benchmark","contextual","compare-tiny","compare-base","compare-trees"],default="benchmark")
+    parser.add_argument("--mode",choices=["benchmark","contextual","trees-copy","trees-qwen",
+                                         "compare-tiny","compare-base","compare-trees"],default="benchmark")
     parser.add_argument("--base-weights",type=Path,default=Path("rubert_base"))
     parser.add_argument("--tiny-weights",type=Path,default=Path("rubert_tiny2"))
     parser.add_argument("--qwen",type=Path,default=Path("qwen4"))
@@ -150,6 +179,8 @@ def main():
     cache.mkdir(parents=True,exist_ok=True)
     print("SHA-256 архива",sha256(args.data.read_bytes()).hexdigest(),flush=True)
     frames,tables=build(args.data)
+    if args.mode in ("trees-copy","trees-qwen"):
+        return export_trees(args,frames,tables,cache)
     if args.mode.startswith("compare"):
         run_experiment(args,frames,tables,cache)
         return

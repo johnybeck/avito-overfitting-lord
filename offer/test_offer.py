@@ -150,5 +150,24 @@ class AugmentationTests(unittest.TestCase):
                 self.assertEqual(extra.target.to_list(),copied[k].target.to_list())
                 self.assertEqual(extra.source.to_list(),copied[k].source.to_list())
 
+    def test_training_selection_is_fold_safe(self):
+        train=pd.DataFrame([vars(sample(f"Предлагаю сумму {8000+i}",str(8000+i))) for i in range(12)])
+        ids=P.folds(train)
+        table=C.candidate_table(train,extract)
+        splits,requests=P.plan(train,ids)
+        accepted={key:dict(accepted=(req.index%2==0)) for key,req in requests.items()}
+        mask=A.selection_summary(accepted)
+        outside=pd.DataFrame([vars(sample("Другая фраза 7100","7100"))])
+        frames={"train":train,"val":outside,"test":outside.drop(columns="target")}
+        copies=A.selected_originals(frames,{"train":table},mask)
+        for k,rows in copies.items():
+            expected=[r.index for r in splits[k] if r.index%2==0]
+            self.assertEqual(rows.source.tolist(),expected)
+            self.assertFalse((ids[rows.source]==k).any())
+            self.assertEqual(rows.messages.tolist(),train.iloc[expected].messages.tolist())
+        for invalid in [dict(mask,accepted="1"),dict(mask,request_set_sha256="wrong")]:
+            with self.assertRaises(ValueError):
+                A.selected_originals(frames,{"train":table},invalid)
+
 if __name__=="__main__":
     unittest.main()

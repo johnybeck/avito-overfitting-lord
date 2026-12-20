@@ -1,5 +1,6 @@
 """Отбор синтетики для каждого фолда отдельно, проверка пересечений и контроль дубликатов."""
 from pathlib import Path
+from hashlib import sha256
 from collections import Counter
 import json
 import numpy as np
@@ -70,3 +71,36 @@ def duplicates(frame,kept):
         base['source']=rows.source.to_numpy()
         result[k]=base
     return result
+
+def selection_summary(records):
+    """Маска отбора для воспроизведения повторов без публикации реплик."""
+    keys=sorted(records)
+    return {
+        "request_set_sha256":sha256("".join(keys).encode("ascii")).hexdigest(),
+        "accepted":"".join("1" if records[key]["accepted"] else "0" for key in keys),
+    }
+
+def selected_originals(frames,tables,selection):
+    """Восстанавливаем отбор только среди допустимых источников конкретного разбиения."""
+    train=frames["train"]
+    ids=folds(train)
+    assert np.array_equal(C.candidate_folds(train,tables['train']),ids[tables['train'].row.to_numpy()])
+    splits,requests=plan(train,ids)
+    keys=sorted(requests)
+    bits=selection["accepted"]
+    if (selection["request_set_sha256"]!=sha256("".join(keys).encode("ascii")).hexdigest()
+            or len(keys)!=len(bits) or set(bits)-set("01")):
+        raise ValueError("Маска отбора не соответствует обучающему набору")
+    chosen={key for key,bit in zip(keys,bits) if bit=="1"}
+    fingerprints=train.messages.map(identity)
+    external={identity(chat) for part in ("val","test") for chat in frames[part].messages}
+    out={}
+    for k,tasks in splits.items():
+        sources=[t.index for t in tasks if t.key in chosen]
+        forbidden=external | set(fingerprints[ids==k])
+        assert len(set(sources))==len(sources) and not (ids[sources]==k).any()
+        assert forbidden.isdisjoint(fingerprints.iloc[sources])
+        rows=train.iloc[sources][["messages","target","vertical"]].copy().reset_index(drop=True)
+        rows["source"]=sources
+        out[k]=rows
+    return out
